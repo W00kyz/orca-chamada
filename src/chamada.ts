@@ -13,6 +13,8 @@ export type Ambiente = {
   /** As linhas da tela; null quando o terminal não existe mais. Lança se não der para saber. */
   lerTela: (terminalId: string) => Promise<string[] | null>
   teclar: (terminalId: string, tecla: 'baixo' | 'enter') => Promise<void>
+  /** Pede a voz preferida na chamada desta cópia; chama `aoComecar` só se houver o que pedir. */
+  pedirVoz: (copia: string, aoComecar: () => Promise<void>) => Promise<void>
   mostrarBotao: (botao: Botao) => Promise<void>
   avisar: (titulo: string, texto: string) => Promise<void>
   ler: (chave: string) => Promise<unknown>
@@ -36,6 +38,9 @@ type Ativa = {
   pastaPerguntada: string | null
   /** Teclas já enviadas para repetir o "sim" da pessoa. */
   teclas: number
+  /** Cópia à qual ainda falta pedir a voz; a cada conexão a voz volta ao padrão. */
+  copia: string | null
+  faltaVoz: boolean
 }
 
 const TITULO_DA_ABA = '📞 Chamada'
@@ -56,6 +61,7 @@ const BOTOES: Record<Exclude<EstadoDaTela, 'sem-chamada'>, Botao> = {
   'em-chamada': { text: '📞 Em chamada', tone: 'success', tooltip: DESLIGAR },
   confirmar: { text: '⚠️ Confirme no terminal', tone: 'warning', tooltip: 'O Claude espera sua resposta na aba da chamada. Clique para cancelar.' }
 }
+const PEDINDO_VOZ: Botao = { text: '⏳ Pedindo a voz…', tone: 'accent', tooltip: DESLIGAR }
 const SEM_LINHA: Botao = {
   text: '⚠️ Veja a aba da chamada',
   tone: 'warning',
@@ -141,7 +147,7 @@ export class Chamada {
       const copia = this.amb.novoId()
       await this.amb.guardar('copias', [...copias, copia].slice(-COPIAS_LEMBRADAS))
       const terminalId = await this.amb.abrir(foco.id, TITULO_DA_ABA, comandoDaChamada({ origem, copia, linux: this.amb.linux }))
-      this.atual = this.nova(terminalId)
+      this.atual = this.nova(terminalId, copia)
       await this.amb.guardar('chamada', terminalId)
     } catch (erro) {
       this.amb.registrar(`não abri a chamada: ${String(erro)}`)
@@ -185,8 +191,24 @@ export class Chamada {
       await this.lembrarSim(ativa)
       ativa.conectou = true
       ativa.chamouAtencao = false
+      if (estado === 'conectando') {
+        ativa.faltaVoz = true
+      } else if (estado === 'ouvindo') {
+        await this.pedirVoz(ativa)
+        if (this.atual !== ativa) {
+          return
+        }
+      }
     }
     await this.amb.mostrarBotao(BOTOES[estado])
+  }
+
+  private async pedirVoz(ativa: Ativa): Promise<void> {
+    if (!ativa.faltaVoz || !ativa.copia) {
+      return
+    }
+    ativa.faltaVoz = false
+    await this.amb.pedirVoz(ativa.copia, () => this.amb.mostrarBotao(PEDINDO_VOZ)).catch((erro: unknown) => this.amb.registrar(`não pedi a voz: ${String(erro)}`))
   }
 
   /**
@@ -255,7 +277,7 @@ export class Chamada {
     }
   }
 
-  private nova(terminalId: string): Ativa {
+  private nova(terminalId: string, copia: string | null = null): Ativa {
     return {
       terminalId,
       desde: this.amb.agora(),
@@ -263,7 +285,9 @@ export class Chamada {
       faltas: 0,
       chamouAtencao: false,
       pastaPerguntada: null,
-      teclas: 0
+      teclas: 0,
+      copia,
+      faltaVoz: true
     }
   }
 

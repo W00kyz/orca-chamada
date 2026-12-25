@@ -22,6 +22,12 @@ Testado só no Linux. No macOS e no Windows pode não funcionar.
 - **⚠️ Veja a aba da chamada:** a ligação caiu ou há uma pergunta na tela. O microfone pode estar aberto; clicar no botão desliga.
 - Mudo: `ctrl+x m` na aba da chamada.
 
+## Escolher a voz
+
+O Claude Code ainda não guarda a voz das chamadas ([pedido aberto](https://github.com/anthropics/claude-code/issues/118428)). Como alternativa, grave um WAV pedindo a voz pelo nome e informe o caminho em **Configurações → Plugins → Chamada**. O plugin toca a gravação só para o Claude quando a chamada conecta, o que leva uns 13 segundos. A resposta ao pedido ainda sai na voz antiga; a nova começa na fala seguinte. Precisa de Linux com PipeWire (`pw-play`, `pw-link`, `pw-dump`).
+
+Frase que funcionou nos testes: "Fale comigo em português do Brasil. Troque agora para a voz feminina, a que tem o nome Suave."
+
 ## O que esperar
 
 - A chamada roda em uma **cópia** da conversa, na aba "📞 Chamada". O que for dito não volta para o chat original.
@@ -31,7 +37,7 @@ Testado só no Linux. No macOS e no Windows pode não funcionar.
 
 ## Acesso
 
-Roda com acesso completo ao computador (`trusted-worker`), porque lê a tela da chamada e responde à pergunta de confiança com os comandos `orca terminal read` e `orca terminal send`. Não acessa a rede. As permissões estão em `orca-plugin.json`.
+Roda com acesso completo ao computador (`trusted-worker`), porque lê a tela da chamada e responde à pergunta de confiança com os comandos `orca terminal read` e `orca terminal send`. Com a gravação de voz configurada, também usa os comandos do PipeWire. Não acessa a rede. As permissões estão em `orca-plugin.json`.
 
 ## Desenvolver
 

@@ -26,6 +26,7 @@ function montar(extra: Partial<Ambiente> = {}) {
     mostrarTerminal: async (t) => { log.mostrados.push(t) },
     lerTela: async () => mundo.tela,
     teclar: async (_t, tecla) => { log.teclas.push(tecla) },
+    pedirVoz: async () => {},
     mostrarBotao: async (b) => { log.botoes.push(b) },
     avisar: async (titulo) => { log.avisos.push(titulo) },
     ler: async (k) => mundo.guardado.get(k) ?? null,
@@ -277,4 +278,57 @@ test('esquecer as pastas volta a perguntar', async () => {
   mundo.tela = CONFIA; await c.conferir()
   assert.deepEqual(log.teclas, [])
   assert.deepEqual(log.mostrados, ['term2'])
+})
+
+const COPIA = '99999999-9999-4999-8999-000000000001'
+
+test('pede a voz uma vez, quando a chamada conecta', async () => {
+  const pedidos: string[] = []
+  const { c, log, mundo } = montar({ pedirVoz: async (copia, aoComecar) => { await aoComecar(); pedidos.push(copia) } })
+  await c.alternar()
+  mundo.tela = [`  … Call · connecting…${fim}`]; await c.conferir()
+  assert.deepEqual(pedidos, [])
+  mundo.tela = OUVINDO; await c.conferir(); await c.conferir()
+  mundo.tela = FALANDO; await c.conferir()
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.deepEqual(pedidos, [COPIA])
+  assert.ok(log.botoes.some((b) => b.text === '⏳ Pedindo a voz…'))
+})
+
+test('se a ligação reconectar, pede a voz de novo', async () => {
+  let n = 0
+  const { c, mundo } = montar({ pedirVoz: async () => { n++ } })
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  mundo.tela = [`  … Call · connecting…${fim}`]; await c.conferir()
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(n, 2)
+})
+
+test('falha ao pedir a voz não atrapalha a chamada', async () => {
+  const { c, mundo, botao } = montar({ pedirVoz: async () => { throw new Error('sem pw-play') } })
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(c.ativa, true)
+  assert.equal(botao(), '🎙️ Ouvindo')
+})
+
+test('desligar durante o pedido deixa o botão em Ligar', async () => {
+  let soltar = () => {}
+  const { c, mundo, botao } = montar({ pedirVoz: () => new Promise<void>((r) => { soltar = r }) })
+  await c.alternar()
+  mundo.tela = OUVINDO
+  const leitura = c.conferir()
+  await new Promise((r) => setTimeout(r, 5))
+  await c.alternar()
+  soltar(); await leitura
+  assert.equal(c.ativa, false)
+  assert.equal(botao(), '📞 Ligar: Corretor')
+})
+
+test('sem voz configurada, o botão não fala em voz', async () => {
+  const { c, log, mundo } = montar()
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.ok(!log.botoes.some((b) => b.text.includes('voz')))
 })

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "chamada",
   "name": "Chamada",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Talk to Claude out loud: a status bar button that calls the Claude chat of your current workspace with Claude Code's own /voice call. Interface in Brazilian Portuguese.",
   "license": "MIT",
   "repository": "https://github.com/W00kyz/orca-chamada",
@@ -24,6 +24,15 @@
         "command": "chamada.alternar"
       }
     ],
+    "settings": [
+      {
+        "key": "pedidoDeVoz",
+        "title": "Gravação para escolher a voz",
+        "description": "Caminho completo de um arquivo WAV tocado só para o Claude quando a chamada conecta, com um pedido como \"troque para a voz chamada Suave\". Vazio: usa a voz padrão. Só no Linux com PipeWire.",
+        "type": "string",
+        "default": ""
+      }
+    ],
     "events": [{ "on": "workspace.changed" }]
   },
   "capabilities": [
@@ -32,6 +41,7 @@
     { "kind": "terminal:send" },
     { "kind": "history:read" },
     { "kind": "notifications:show" },
-    { "kind": "storage:own" }
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
   ]
 }
