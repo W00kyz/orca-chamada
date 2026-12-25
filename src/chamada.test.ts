@@ -1,7 +1,8 @@
 import { assert, test } from 'orca/testing'
 import { Chamada, type Ambiente, type Botao } from './chamada'
 
-const A = '11111111-1111-4111-8111-111111111111'
+const ID1 = '99999999-9999-4999-8999-000000000001'
+const ID2 = '99999999-9999-4999-8999-000000000002'
 const fim = ' · ctrl+x m to mute · ctrl+x h to hang up'
 const OUVINDO = [`  ✔ Call · listening${fim}`]
 const FALANDO = [`  ✔ Call · speaking${fim}`]
@@ -17,10 +18,10 @@ const CONFIA = pergunta(false)
 
 function montar(extra: Partial<Ambiente> = {}) {
   const log = { abertos: [] as string[], fechados: [] as string[], mostrados: [] as string[], avisos: [] as string[], teclas: [] as string[], botoes: [] as Botao[] }
-  const mundo = { tela: [] as string[] | null, agora: 0, guardado: new Map<string, unknown>(), n: 0 }
+  const mundo = { tela: [] as string[] | null, agora: 0, guardado: new Map<string, unknown>(), n: 0, gravadas: [] as string[] }
   const ambiente: Ambiente = {
-    foco: async () => ({ id: 'w1', nome: 'Corretor' }),
-    conversas: async () => [{ sessionId: A, agent: 'claude', title: 'Corretor', updatedAt: 1, running: true }],
+    foco: async () => ({ id: 'w1' }),
+    conversaExiste: async (id) => mundo.gravadas.includes(id),
     abrir: async (_w, _t, comando) => { log.abertos.push(comando); return `term${log.abertos.length}` },
     fechar: async (t) => { log.fechados.push(t) },
     mostrarTerminal: async (t) => { log.mostrados.push(t) },
@@ -53,7 +54,7 @@ test('liga, acompanha o estado e desliga', async () => {
   await c.alternar()
   assert.deepEqual(log.fechados, ['term1'])
   assert.equal(c.ativa, false)
-  assert.equal(botao(), '📞 Ligar: Corretor')
+  assert.equal(botao(), '📞 Ligar')
 })
 
 test('clique duplo não abre duas chamadas', async () => {
@@ -64,9 +65,9 @@ test('clique duplo não abre duas chamadas', async () => {
 })
 
 test('clicar com outro espaço em foco desliga a chamada ativa', async () => {
-  const { c, log } = montar()
+  const { c, log, ambiente } = montar()
   await c.alternar()
-  await c.focoMudou('QA')
+  ambiente.foco = async () => ({ id: 'w2' })
   await c.alternar()
   assert.deepEqual(log.fechados, ['term1'])
   assert.equal(log.abertos.length, 1)
@@ -98,7 +99,7 @@ test('aba fechada pela pessoa encerra a chamada', async () => {
   mundo.tela = OUVINDO; await c.conferir()
   mundo.tela = null; await c.conferir()
   assert.equal(c.ativa, false)
-  assert.equal(botao(), '📞 Ligar: Corretor')
+  assert.equal(botao(), '📞 Ligar')
 })
 
 test('sem a linha da chamada, o botão avisa mas nunca diz que desligou', async () => {
@@ -118,7 +119,7 @@ test('sem a linha da chamada, o botão avisa mas nunca diz que desligou', async 
   assert.equal(log.avisos.length, 2)
   await c.alternar()
   assert.deepEqual(log.fechados, ['term1'])
-  assert.equal(botao(), '📞 Ligar: Corretor')
+  assert.equal(botao(), '📞 Ligar')
 })
 
 test('pergunta de confiança mostra o terminal uma vez e espera sem prazo', async () => {
@@ -167,24 +168,45 @@ test('sem espaço de trabalho em foco, explica', async () => {
 
 test('erro ao abrir volta ao estado inicial', async () => {
   const { c, log, botao } = montar({ abrir: async () => { throw new Error('x') } })
-  await c.focoMudou('Corretor')
   await c.alternar()
   assert.equal(c.ativa, false)
-  assert.equal(botao(), '📞 Ligar: Corretor')
+  assert.equal(botao(), '📞 Ligar')
   assert.deepEqual(log.avisos, ['Não consegui abrir a chamada'])
 })
 
-test('a cópia de uma chamada não vira a origem da próxima', async () => {
+test('toda ligação continua a mesma conversa, em qualquer espaço de trabalho', async () => {
   const { c, mundo, ambiente, log } = montar()
   await c.alternar(); await c.alternar()
-  const copia = '99999999-9999-4999-8999-000000000001'
-  ambiente.conversas = async () => [
-    { sessionId: copia, agent: 'claude', title: 'Chamada', updatedAt: 99, running: true },
-    { sessionId: A, agent: 'claude', title: 'Corretor', updatedAt: 1, running: false }
-  ]
+  assert.ok(log.abertos[0]?.includes(`--session-id ${ID1} `))
+  mundo.gravadas.push(ID1)
+  ambiente.foco = async () => ({ id: 'w2' })
   await c.alternar()
-  assert.ok(log.abertos[1]?.includes(`--resume ${A} `))
-  assert.deepEqual(mundo.guardado.get('copias'), [copia, '99999999-9999-4999-8999-000000000002'])
+  assert.ok(log.abertos[1]?.includes(`--resume ${ID1} `))
+  assert.ok(!log.abertos[1]?.includes('--fork-session'))
+  assert.equal(mundo.n, 1)
+})
+
+test('se a conversa guardada foi apagada, recria com o mesmo id', async () => {
+  const { c, mundo, log } = montar()
+  mundo.guardado.set('conversa', ID2)
+  await c.alternar()
+  assert.ok(log.abertos[0]?.includes(`--session-id ${ID2} `))
+})
+
+test('um id estragado no armazenamento não chega ao shell', async () => {
+  const { c, mundo, log } = montar()
+  mundo.guardado.set('conversa', 'x; rm -rf ~')
+  await c.alternar()
+  assert.ok(log.abertos[0]?.includes(`--session-id ${ID1} `))
+})
+
+test('começar do zero vale para a próxima ligação', async () => {
+  const { c, mundo, log } = montar()
+  await c.alternar(); await c.alternar()
+  mundo.gravadas.push(ID1)
+  await c.novaConversa()
+  await c.alternar()
+  assert.ok(log.abertos[1]?.includes(`--session-id ${ID2} `))
 })
 
 test('depois de o plugin reiniciar, a chamada continua sob controle', async () => {
@@ -323,7 +345,7 @@ test('desligar durante o pedido deixa o botão em Ligar', async () => {
   await c.alternar()
   soltar(); await leitura
   assert.equal(c.ativa, false)
-  assert.equal(botao(), '📞 Ligar: Corretor')
+  assert.equal(botao(), '📞 Ligar')
 })
 
 test('sem voz configurada, o botão não fala em voz', async () => {

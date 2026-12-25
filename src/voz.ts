@@ -34,7 +34,7 @@ function rodar(comando: string, args: string[]): Promise<string> {
 const NIVEIS = 5
 
 /**
- * O id da cópia está no comando do Claude, então só esta chamada casa. Quem grava é um processo
+ * O id da conversa está no comando do Claude, então só esta chamada casa. Quem grava é um processo
  * auxiliar, filho dele: por isso a busca sobe pelos processos pais.
  */
 export function descendeDe(pid: number, texto: string, ler: (arquivo: string) => string): boolean {

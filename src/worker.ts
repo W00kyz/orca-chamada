@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { Chamada } from './chamada'
+import { conversaExiste } from './conversa'
 import { tocarNaChamada } from './voz'
 import { lerTelaDoTerminal, teclarNoTerminal } from './orca-cli'
 
@@ -13,20 +14,20 @@ export default function activate(orca: OrcaWorkerApi): void {
   const chamada = new Chamada({
     foco: async () => {
       const contexto = await host.call('workspace.readContext')
-      return contexto?.workspaceId ? { id: contexto.workspaceId, nome: contexto.displayName } : null
+      return contexto?.workspaceId ? { id: contexto.workspaceId } : null
     },
-    conversas: async (workspaceId) => (await host.call('agent.listSessions', { workspaceId, limit: 50 })).sessions,
+    conversaExiste: (id) => conversaExiste(id),
     abrir: async (workspaceId, title, command) =>
       (await host.call('terminal.create', { workspaceId, title, command })).terminalId,
     fechar: async (terminalId) => void (await host.call('terminal.close', { terminalId })),
     mostrarTerminal: async (terminalId) => void (await host.call('terminal.focus', { terminalId })),
     lerTela: lerTelaDoTerminal,
     teclar: teclarNoTerminal,
-    pedirVoz: async (copia, aoComecar) => {
+    pedirVoz: async (conversa, aoComecar) => {
       const arquivo = await orca.settings.get('pedidoDeVoz')
       if (typeof arquivo === 'string' && arquivo.trim()) {
         await aoComecar()
-        await tocarNaChamada(arquivo.trim(), copia)
+        await tocarNaChamada(arquivo.trim(), conversa)
       }
     },
     mostrarBotao: async (botao) => void (await host.call('statusBar.update', { id: 'chamada', ...botao })),
@@ -58,7 +59,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     acompanhar()
   })
   orca.commands.register('chamada.esquecerPastas', () => chamada.esquecerPastas())
-  orca.events.on('workspace.changed', ({ context }) => chamada.focoMudou(context?.displayName ?? null))
+  orca.commands.register('chamada.novaConversa', () => chamada.novaConversa())
   void chamada
     .retomar()
     .then(acompanhar)

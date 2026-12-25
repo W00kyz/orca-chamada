@@ -1,20 +1,20 @@
-import { comandoDaChamada, escolherConversa, type Conversa } from './comando'
+import { comandoDaChamada, ehId } from './comando'
 import { lerPergunta, lerTela, type EstadoDaTela } from './tela'
 
 export type Botao = { text: string; tone: 'neutral' | 'accent' | 'success' | 'warning'; tooltip: string }
 
 /** Tudo o que a chamada usa de fora, para os testes trocarem. */
 export type Ambiente = {
-  foco: () => Promise<{ id: string; nome: string } | null>
-  conversas: (espacoId: string) => Promise<Conversa[]>
+  foco: () => Promise<{ id: string } | null>
+  conversaExiste: (id: string) => Promise<boolean>
   abrir: (espacoId: string, titulo: string, comando: string) => Promise<string>
   fechar: (terminalId: string) => Promise<void>
   mostrarTerminal: (terminalId: string) => Promise<void>
   /** As linhas da tela; null quando o terminal não existe mais. Lança se não der para saber. */
   lerTela: (terminalId: string) => Promise<string[] | null>
   teclar: (terminalId: string, tecla: 'baixo' | 'enter') => Promise<void>
-  /** Pede a voz preferida na chamada desta cópia; chama `aoComecar` só se houver o que pedir. */
-  pedirVoz: (copia: string, aoComecar: () => Promise<void>) => Promise<void>
+  /** Pede a voz preferida na chamada desta conversa; chama `aoComecar` só se houver o que pedir. */
+  pedirVoz: (conversa: string, aoComecar: () => Promise<void>) => Promise<void>
   mostrarBotao: (botao: Botao) => Promise<void>
   avisar: (titulo: string, texto: string) => Promise<void>
   ler: (chave: string) => Promise<unknown>
@@ -38,8 +38,8 @@ type Ativa = {
   pastaPerguntada: string | null
   /** Teclas já enviadas para repetir o "sim" da pessoa. */
   teclas: number
-  /** Cópia à qual ainda falta pedir a voz; a cada conexão a voz volta ao padrão. */
-  copia: string | null
+  /** Conversa à qual ainda falta pedir a voz; a cada conexão a voz volta ao padrão. */
+  conversa: string | null
   faltaVoz: boolean
 }
 
@@ -47,7 +47,6 @@ const TITULO_DA_ABA = '📞 Chamada'
 const PRAZO_PARA_ABRIR_MS = 30_000
 // Uma leitura pode pegar a tela no meio de um redesenho.
 const FALTAS_PARA_AVISAR = 3
-const COPIAS_LEMBRADAS = 50
 const PASTAS_LEMBRADAS = 50
 // Bastam duas; a folga cobre uma leitura atrasada da tela.
 const TECLAS_MAXIMAS = 6
@@ -72,7 +71,6 @@ export class Chamada {
   private atual: Ativa | null = null
   private ocupada = false
   private conferindo = false
-  private nomeDoFoco: string | null = null
 
   constructor(private readonly amb: Ambiente) {}
 
@@ -90,13 +88,6 @@ export class Chamada {
       await (this.atual ? this.desligar(this.atual) : this.ligar())
     } finally {
       this.ocupada = false
-    }
-  }
-
-  async focoMudou(nome: string | null): Promise<void> {
-    this.nomeDoFoco = nome
-    if (!this.atual) {
-      await this.mostrarParado()
     }
   }
 
@@ -135,19 +126,15 @@ export class Chamada {
   private async ligar(): Promise<void> {
     const foco = await this.amb.foco()
     if (!foco) {
-      await this.amb.avisar('Abra um espaço de trabalho para ligar', 'A chamada usa o chat do espaço que está em foco.')
+      await this.amb.avisar('Abra um espaço de trabalho para ligar', 'A aba da chamada abre no espaço que está em foco.')
       return
     }
-    this.nomeDoFoco = foco.nome
     await this.amb.mostrarBotao(BOTOES.conectando)
     try {
-      const guardadas = await this.amb.ler('copias')
-      const copias = Array.isArray(guardadas) ? guardadas.filter((id) => typeof id === 'string') : []
-      const origem = escolherConversa(await this.amb.conversas(foco.id), copias)
-      const copia = this.amb.novoId()
-      await this.amb.guardar('copias', [...copias, copia].slice(-COPIAS_LEMBRADAS))
-      const terminalId = await this.amb.abrir(foco.id, TITULO_DA_ABA, comandoDaChamada({ origem, copia, linux: this.amb.linux }))
-      this.atual = this.nova(terminalId, copia)
+      const conversa = await this.conversa()
+      const existe = await this.amb.conversaExiste(conversa)
+      const terminalId = await this.amb.abrir(foco.id, TITULO_DA_ABA, comandoDaChamada({ conversa, existe, linux: this.amb.linux }))
+      this.atual = this.nova(terminalId, conversa)
       await this.amb.guardar('chamada', terminalId)
     } catch (erro) {
       this.amb.registrar(`não abri a chamada: ${String(erro)}`)
@@ -204,11 +191,11 @@ export class Chamada {
   }
 
   private async pedirVoz(ativa: Ativa): Promise<void> {
-    if (!ativa.faltaVoz || !ativa.copia) {
+    if (!ativa.faltaVoz || !ativa.conversa) {
       return
     }
     ativa.faltaVoz = false
-    await this.amb.pedirVoz(ativa.copia, () => this.amb.mostrarBotao(PEDINDO_VOZ)).catch((erro: unknown) => this.amb.registrar(`não pedi a voz: ${String(erro)}`))
+    await this.amb.pedirVoz(ativa.conversa, () => this.amb.mostrarBotao(PEDINDO_VOZ)).catch((erro: unknown) => this.amb.registrar(`não pedi a voz: ${String(erro)}`))
   }
 
   /**
@@ -277,7 +264,7 @@ export class Chamada {
     }
   }
 
-  private nova(terminalId: string, copia: string | null = null): Ativa {
+  private nova(terminalId: string, conversa: string | null = null): Ativa {
     return {
       terminalId,
       desde: this.amb.agora(),
@@ -286,7 +273,7 @@ export class Chamada {
       chamouAtencao: false,
       pastaPerguntada: null,
       teclas: 0,
-      copia,
+      conversa,
       faltaVoz: true
     }
   }
@@ -297,12 +284,23 @@ export class Chamada {
     await this.mostrarParado()
   }
 
+  /** A conversa global: a mesma em todas as ligações. */
+  private async conversa(): Promise<string> {
+    const guardada = await this.amb.ler('conversa')
+    if (ehId(guardada)) {
+      return guardada
+    }
+    const nova = this.amb.novoId()
+    await this.amb.guardar('conversa', nova)
+    return nova
+  }
+
+  async novaConversa(): Promise<void> {
+    await this.amb.guardar('conversa', null)
+    await this.amb.avisar('Conversa nova', 'A próxima ligação começa do zero. A conversa anterior continua no histórico do Claude.')
+  }
+
   private mostrarParado(): Promise<void> {
-    const nome = this.nomeDoFoco
-    return this.amb.mostrarBotao({
-      text: nome ? `📞 Ligar: ${nome}`.slice(0, 40) : '📞 Ligar',
-      tone: 'neutral',
-      tooltip: 'Liga para a conversa do Claude usada por último neste espaço de trabalho'
-    })
+    return this.amb.mostrarBotao({ text: '📞 Ligar', tone: 'neutral', tooltip: 'Liga para o Claude na conversa global, a mesma em todos os espaços de trabalho' })
   }
 }

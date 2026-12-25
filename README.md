@@ -1,8 +1,8 @@
 # Chamada
 
-Um botão na barra de status do Orca que liga para o Claude do espaço de trabalho em foco. A voz é a do próprio Claude Code (`/voice call`).
+Um botão na barra de status do Orca que liga para o Claude, em uma conversa global: a mesma em todos os espaços de trabalho. A voz é a do próprio Claude Code (`/voice call`).
 
-> **In English:** a status bar button for [Orca](https://github.com/stablyai/orca) that calls the Claude chat of your current workspace, using Claude Code's own `/voice call`. The call runs in a copy of the chat, in its own terminal tab. Interface in Brazilian Portuguese. Tested on Linux only. Not affiliated with Orca or Anthropic.
+> **In English:** a status bar button for [Orca](https://github.com/stablyai/orca) that calls one global Claude conversation, the same in every workspace, using Claude Code's own `/voice call`. The call runs in its own terminal tab. Interface in Brazilian Portuguese. Tested on Linux only. Not affiliated with Orca or Anthropic.
 
 ## Instalar
 
@@ -21,6 +21,7 @@ Testado só no Linux. No macOS e no Windows pode não funcionar.
 - **⚠️ Confirme no terminal:** o Claude perguntou se você confia na pasta. Responda na aba da chamada. Na pasta pessoal o Claude pergunta sempre; depois do seu primeiro "sim", o plugin o repete por você. Para desfazer, use **Chamada: esquecer as pastas confiáveis** na paleta de comandos.
 - **⚠️ Veja a aba da chamada:** a ligação caiu ou há uma pergunta na tela. O microfone pode estar aberto; clicar no botão desliga.
 - Mudo: `ctrl+x m` na aba da chamada.
+- Para começar do zero, use **Chamada: começar uma conversa nova** na paleta de comandos.
 
 ## Escolher a voz
 
@@ -30,9 +31,9 @@ Frase que funcionou nos testes: "Fale comigo em português do Brasil. Troque ago
 
 ## O que esperar
 
-- A chamada roda em uma **cópia** da conversa, na aba "📞 Chamada". O que for dito não volta para o chat original.
-- Com vários chats no mesmo espaço, o plugin liga para o que está aberto e foi usado por último.
-- Só funciona com chats do Claude. A cópia de um bot não herda a identidade dele no Orca.
+- A chamada tem uma conversa própria, que continua de uma ligação para a outra. Ela roda na sua pasta pessoal, em uma aba "📞 Chamada" do espaço em foco.
+- Ela não conhece o chat que está aberto. Diga de qual projeto está falando, e o Claude trabalha na pasta dele.
+- Quanto mais longa a conversa, mais cada resposta gasta do seu plano. Comece uma nova de vez em quando.
 - O áudio da chamada vai para a Anthropic, pelo próprio Claude Code.
 
 ## Acesso
