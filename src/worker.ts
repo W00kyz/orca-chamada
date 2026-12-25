@@ -26,6 +26,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     ler: (chave) => storage.get(chave),
     guardar: async (chave, valor) => void (await storage.set(chave, valor)),
     novoId: randomUUID,
+    linux: process.platform === 'linux',
     agora: Date.now,
     registrar: (mensagem) => orca.log(mensagem)
   })

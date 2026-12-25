@@ -43,3 +43,8 @@ test('título longo é cortado', () => {
   const c = comandoDaChamada({ origem: conversa({ title: 'a'.repeat(300) }), copia: NOVA })
   assert.ok(c.length < 260, String(c.length))
 })
+
+test('no Linux, dá nome ao áudio da chamada no mixer', () => {
+  const c = comandoDaChamada({ origem: null, copia: NOVA, linux: true })
+  assert.match(c, /^env PIPEWIRE_ALSA='\{ application\.name = "Orca" media\.name = "Chamada com o Claude" [^']*\}' claude --session-id /)
+})

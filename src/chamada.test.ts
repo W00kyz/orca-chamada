@@ -31,6 +31,7 @@ function montar(extra: Partial<Ambiente> = {}) {
     ler: async (k) => mundo.guardado.get(k) ?? null,
     guardar: async (k, v) => { mundo.guardado.set(k, v) },
     novoId: () => `99999999-9999-4999-8999-${String(++mundo.n).padStart(12, '0')}`,
+    linux: false,
     agora: () => mundo.agora,
     registrar: () => {},
     ...extra

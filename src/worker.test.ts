@@ -19,7 +19,7 @@ test('liga e desliga pela API do Orca, só com as permissões pedidas', async ()
   await worker.command('chamada.alternar')
   const [aberto] = host.callsOf('terminal.create') as { workspaceId: string; command: string }[]
   assert.equal(aberto?.workspaceId, 'w1')
-  assert.match(aberto?.command ?? '', new RegExp(`^claude --resume ${A} --fork-session .*'/voice call'$`))
+  assert.match(aberto?.command ?? '', new RegExp(`claude --resume ${A} --fork-session .*'/voice call'$`))
   await worker.command('chamada.alternar')
   assert.deepEqual(host.callsOf('terminal.close'), [{ terminalId: 'term_x' }])
   assert.deepEqual(worker.refusals, [])

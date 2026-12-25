@@ -28,9 +28,21 @@ function tituloSeguro(titulo: string): string {
     .trim()
 }
 
+// No Linux, o mixer mostraria a chamada como "PipeWire ALSA [versão do Claude]".
+const NOME_NO_MIXER =
+  `env PIPEWIRE_ALSA='{ application.name = "Orca" media.name = "Chamada com o Claude" application.icon-name = "orca-ide" }' `
+
 /** Abre uma cópia da conversa (o original não muda) e já começa a chamada. */
-export function comandoDaChamada({ origem, copia }: { origem: Conversa | null; copia: string }): string {
+export function comandoDaChamada({
+  origem,
+  copia,
+  linux = false
+}: {
+  origem: Conversa | null
+  copia: string
+  linux?: boolean
+}): string {
   const nome = `Chamada ${origem ? tituloSeguro(origem.title) : ''}`.trim()
   const conversa = origem ? `--resume ${origem.sessionId} --fork-session ` : ''
-  return `claude ${conversa}--session-id ${copia} --name '${nome}' '/voice call'`
+  return `${linux ? NOME_NO_MIXER : ''}claude ${conversa}--session-id ${copia} --name '${nome}' '/voice call'`
 }

@@ -18,6 +18,7 @@ export type Ambiente = {
   ler: (chave: string) => Promise<unknown>
   guardar: (chave: string, valor: string | string[] | null) => Promise<void>
   novoId: () => string
+  linux: boolean
   agora: () => number
   registrar: (mensagem: string) => void
 }
@@ -139,7 +140,7 @@ export class Chamada {
       const origem = escolherConversa(await this.amb.conversas(foco.id), copias)
       const copia = this.amb.novoId()
       await this.amb.guardar('copias', [...copias, copia].slice(-COPIAS_LEMBRADAS))
-      const terminalId = await this.amb.abrir(foco.id, TITULO_DA_ABA, comandoDaChamada({ origem, copia }))
+      const terminalId = await this.amb.abrir(foco.id, TITULO_DA_ABA, comandoDaChamada({ origem, copia, linux: this.amb.linux }))
       this.atual = this.nova(terminalId)
       await this.amb.guardar('chamada', terminalId)
     } catch (erro) {
