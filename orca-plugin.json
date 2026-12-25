@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 2,
+  "id": "chamada",
+  "name": "Chamada",
+  "version": "0.2.0",
+  "description": "Talk to Claude out loud: a status bar button that calls the Claude chat of your current workspace with Claude Code's own /voice call. Interface in Brazilian Portuguese.",
+  "license": "MIT",
+  "repository": "https://github.com/W00kyz/orca-chamada",
+  "engines": { "orca": ">=1.4.259" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "commands": [
+      { "id": "chamada.alternar", "title": "Chamada: ligar ou desligar" },
+      { "id": "chamada.esquecerPastas", "title": "Chamada: esquecer as pastas confiáveis" }
+    ],
+    "keybindings": [{ "command": "chamada.alternar", "key": "Mod+Alt+L" }],
+    "statusBarItems": [
+      {
+        "id": "chamada",
+        "text": "📞 Ligar",
+        "tooltip": "Ligar para o Claude deste espaço de trabalho",
+        "command": "chamada.alternar"
+      }
+    ],
+    "events": [{ "on": "workspace.changed" }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "terminal:send" },
+    { "kind": "history:read" },
+    { "kind": "notifications:show" },
+    { "kind": "storage:own" }
+  ]
+}

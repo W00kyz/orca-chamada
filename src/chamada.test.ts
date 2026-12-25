@@ -1,0 +1,279 @@
+import { assert, test } from 'orca/testing'
+import { Chamada, type Ambiente, type Botao } from './chamada'
+
+const A = '11111111-1111-4111-8111-111111111111'
+const fim = ' · ctrl+x m to mute · ctrl+x h to hang up'
+const OUVINDO = [`  ✔ Call · listening${fim}`]
+const FALANDO = [`  ✔ Call · speaking${fim}`]
+const pergunta = (sim: boolean, sessao = true) => [
+  ' Trust this folder?',
+  ' /home/ana',
+  ...(sessao ? [' This is your home folder, so Yes lasts for this session only.'] : []),
+  ` ${sim ? ' ' : '❯'} No, exit`,
+  ` ${sim ? '❯' : ' '} Yes, I trust this folder`,
+  ' enter to confirm · esc to cancel'
+]
+const CONFIA = pergunta(false)
+
+function montar(extra: Partial<Ambiente> = {}) {
+  const log = { abertos: [] as string[], fechados: [] as string[], mostrados: [] as string[], avisos: [] as string[], teclas: [] as string[], botoes: [] as Botao[] }
+  const mundo = { tela: [] as string[] | null, agora: 0, guardado: new Map<string, unknown>(), n: 0 }
+  const ambiente: Ambiente = {
+    foco: async () => ({ id: 'w1', nome: 'Corretor' }),
+    conversas: async () => [{ sessionId: A, agent: 'claude', title: 'Corretor', updatedAt: 1, running: true }],
+    abrir: async (_w, _t, comando) => { log.abertos.push(comando); return `term${log.abertos.length}` },
+    fechar: async (t) => { log.fechados.push(t) },
+    mostrarTerminal: async (t) => { log.mostrados.push(t) },
+    lerTela: async () => mundo.tela,
+    teclar: async (_t, tecla) => { log.teclas.push(tecla) },
+    mostrarBotao: async (b) => { log.botoes.push(b) },
+    avisar: async (titulo) => { log.avisos.push(titulo) },
+    ler: async (k) => mundo.guardado.get(k) ?? null,
+    guardar: async (k, v) => { mundo.guardado.set(k, v) },
+    novoId: () => `99999999-9999-4999-8999-${String(++mundo.n).padStart(12, '0')}`,
+    agora: () => mundo.agora,
+    registrar: () => {},
+    ...extra
+  }
+  const c = new Chamada(ambiente)
+  return { c, log, mundo, ambiente, botao: () => log.botoes.at(-1)?.text }
+}
+
+test('liga, acompanha o estado e desliga', async () => {
+  const { c, log, mundo, botao } = montar()
+  await c.alternar()
+  assert.equal(botao(), '📞 Ligando…')
+  assert.equal(c.ativa, true)
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(botao(), '🎙️ Ouvindo')
+  mundo.tela = FALANDO; await c.conferir()
+  assert.equal(botao(), '🔊 Falando')
+  await c.alternar()
+  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(c.ativa, false)
+  assert.equal(botao(), '📞 Ligar: Corretor')
+})
+
+test('clique duplo não abre duas chamadas', async () => {
+  const { c, log } = montar()
+  await Promise.all([c.alternar(), c.alternar()])
+  assert.equal(log.abertos.length, 1)
+  assert.equal(log.fechados.length, 0)
+})
+
+test('clicar com outro espaço em foco desliga a chamada ativa', async () => {
+  const { c, log } = montar()
+  await c.alternar()
+  await c.focoMudou('QA')
+  await c.alternar()
+  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(log.abertos.length, 1)
+})
+
+test('se não conseguir fechar, não finge que desligou', async () => {
+  const { c, log, mundo, botao } = montar({ fechar: async () => { throw new Error('recusado') } })
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  await c.alternar()
+  assert.equal(c.ativa, true)
+  assert.equal(botao(), '🎙️ Ouvindo')
+  assert.deepEqual(log.avisos, ['Não consegui desligar a chamada'])
+  assert.deepEqual(log.mostrados, ['term1'])
+})
+
+test('fechar uma aba que já sumiu conta como desligada', async () => {
+  const { c, log, mundo } = montar({ fechar: async () => { throw new Error('não existe') } })
+  await c.alternar()
+  mundo.tela = null
+  await c.alternar()
+  assert.equal(c.ativa, false)
+  assert.deepEqual(log.avisos, [])
+})
+
+test('aba fechada pela pessoa encerra a chamada', async () => {
+  const { c, mundo, botao } = montar()
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  mundo.tela = null; await c.conferir()
+  assert.equal(c.ativa, false)
+  assert.equal(botao(), '📞 Ligar: Corretor')
+})
+
+test('sem a linha da chamada, o botão avisa mas nunca diz que desligou', async () => {
+  const { c, log, mundo, botao } = montar()
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  mundo.tela = ['❯']; await c.conferir(); await c.conferir()
+  assert.equal(botao(), '🎙️ Ouvindo')
+  for (let i = 0; i < 5; i++) await c.conferir()
+  assert.equal(c.ativa, true)
+  assert.equal(botao(), '⚠️ Veja a aba da chamada')
+  assert.deepEqual(log.avisos, ['Veja a aba da chamada'])
+  assert.deepEqual(log.mostrados, ['term1'])
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(botao(), '🎙️ Ouvindo')
+  mundo.tela = ['❯']; for (let i = 0; i < 3; i++) await c.conferir()
+  assert.equal(log.avisos.length, 2)
+  await c.alternar()
+  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(botao(), '📞 Ligar: Corretor')
+})
+
+test('pergunta de confiança mostra o terminal uma vez e espera sem prazo', async () => {
+  const { c, log, mundo, botao } = montar()
+  await c.alternar()
+  mundo.tela = CONFIA; await c.conferir(); await c.conferir()
+  assert.equal(botao(), '⚠️ Confirme no terminal')
+  assert.deepEqual(log.mostrados, ['term1'])
+  mundo.agora = 600_000; await c.conferir()
+  assert.equal(c.ativa, true)
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(botao(), '🎙️ Ouvindo')
+})
+
+test('se a chamada demorar, mostra o terminal e segue no controle', async () => {
+  const { c, log, mundo, botao } = montar()
+  await c.alternar()
+  mundo.tela = ['Voice calls need a Claude.ai account. Run /login.']
+  mundo.agora = 29_000; await c.conferir()
+  assert.deepEqual(log.avisos, [])
+  mundo.agora = 31_000; await c.conferir(); await c.conferir()
+  assert.equal(c.ativa, true)
+  assert.equal(botao(), '⚠️ Veja a aba da chamada')
+  assert.deepEqual(log.mostrados, ['term1'])
+  assert.deepEqual(log.avisos, ['Veja a aba da chamada'])
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(botao(), '🎙️ Ouvindo')
+})
+
+test('sem conseguir ler a tela, a chamada continua desligável', async () => {
+  const { c, log, botao } = montar({ lerTela: async () => { throw new Error('sem orca') } })
+  await c.alternar()
+  await c.conferir()
+  assert.equal(botao(), '📞 Em chamada')
+  await c.alternar()
+  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(c.ativa, false)
+})
+
+test('sem espaço de trabalho em foco, explica', async () => {
+  const { c, log } = montar({ foco: async () => null })
+  await c.alternar()
+  assert.equal(c.ativa, false)
+  assert.deepEqual(log.avisos, ['Abra um espaço de trabalho para ligar'])
+})
+
+test('erro ao abrir volta ao estado inicial', async () => {
+  const { c, log, botao } = montar({ abrir: async () => { throw new Error('x') } })
+  await c.focoMudou('Corretor')
+  await c.alternar()
+  assert.equal(c.ativa, false)
+  assert.equal(botao(), '📞 Ligar: Corretor')
+  assert.deepEqual(log.avisos, ['Não consegui abrir a chamada'])
+})
+
+test('a cópia de uma chamada não vira a origem da próxima', async () => {
+  const { c, mundo, ambiente, log } = montar()
+  await c.alternar(); await c.alternar()
+  const copia = '99999999-9999-4999-8999-000000000001'
+  ambiente.conversas = async () => [
+    { sessionId: copia, agent: 'claude', title: 'Chamada', updatedAt: 99, running: true },
+    { sessionId: A, agent: 'claude', title: 'Corretor', updatedAt: 1, running: false }
+  ]
+  await c.alternar()
+  assert.ok(log.abertos[1]?.includes(`--resume ${A} `))
+  assert.deepEqual(mundo.guardado.get('copias'), [copia, '99999999-9999-4999-8999-000000000002'])
+})
+
+test('depois de o plugin reiniciar, a chamada continua sob controle', async () => {
+  const antes = montar()
+  await antes.c.alternar()
+  antes.mundo.tela = OUVINDO
+  const depois = new Chamada(antes.ambiente)
+  await depois.retomar()
+  assert.equal(depois.ativa, true)
+  assert.equal(antes.botao(), '🎙️ Ouvindo')
+  await depois.alternar()
+  assert.deepEqual(antes.log.fechados, ['term1'])
+  const limpo = new Chamada(antes.ambiente)
+  await limpo.retomar()
+  assert.equal(limpo.ativa, false)
+})
+
+/** Uma primeira chamada em que a pessoa responde "sim" no terminal. */
+async function comPastaConfiada() {
+  const m = montar()
+  await m.c.alternar()
+  m.mundo.tela = CONFIA; await m.c.conferir()
+  m.mundo.tela = OUVINDO; await m.c.conferir()
+  await m.c.alternar()
+  m.log.mostrados.length = 0
+  return m
+}
+
+test('na primeira vez quem responde é a pessoa', async () => {
+  const { c, log, mundo } = montar()
+  await c.alternar()
+  mundo.tela = CONFIA; await c.conferir(); await c.conferir()
+  assert.deepEqual(log.teclas, [])
+  assert.deepEqual(log.mostrados, ['term1'])
+})
+
+test('depois do sim da pessoa, repete a resposta sem abrir a aba', async () => {
+  const { c, log, mundo, botao } = await comPastaConfiada()
+  await c.alternar()
+  mundo.tela = pergunta(false); await c.conferir()
+  assert.deepEqual(log.teclas, ['baixo'])
+  mundo.tela = pergunta(true); await c.conferir()
+  assert.deepEqual(log.teclas, ['baixo', 'enter'])
+  assert.equal(botao(), '📞 Ligando…')
+  assert.deepEqual(log.mostrados, [])
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(botao(), '🎙️ Ouvindo')
+})
+
+test('se a pessoa não confirmou, nada é lembrado', async () => {
+  const { c, log, mundo } = montar()
+  await c.alternar()
+  mundo.tela = CONFIA; await c.conferir()
+  mundo.tela = null; await c.conferir()
+  await c.alternar()
+  mundo.tela = CONFIA; await c.conferir()
+  assert.deepEqual(log.teclas, [])
+})
+
+test('o sim vale só para a mesma pasta e só para a pergunta que o Claude não memoriza', async () => {
+  for (const tela of [CONFIA.map((l) => l.replace('/home/ana', '/home/ana/outra')), pergunta(false, false)]) {
+    const { c, log, mundo } = await comPastaConfiada()
+    await c.alternar()
+    mundo.tela = tela; await c.conferir()
+    assert.deepEqual(log.teclas, [])
+    assert.deepEqual(log.mostrados, ['term2'])
+  }
+})
+
+test('uma confirmação que o Claude memoriza não entra na lista', async () => {
+  const { c, mundo } = montar()
+  await c.alternar()
+  mundo.tela = pergunta(false, false); await c.conferir()
+  mundo.tela = OUVINDO; await c.conferir()
+  assert.equal(mundo.guardado.get('pastas') ?? null, null)
+})
+
+test('se a resposta não fizer efeito, para e chama a pessoa', async () => {
+  const { c, log, mundo } = await comPastaConfiada()
+  await c.alternar()
+  mundo.tela = pergunta(false)
+  for (let i = 0; i < 12; i++) await c.conferir()
+  assert.ok(log.teclas.length <= 6, String(log.teclas.length))
+  assert.deepEqual(log.mostrados, ['term2'])
+})
+
+test('esquecer as pastas volta a perguntar', async () => {
+  const { c, log, mundo } = await comPastaConfiada()
+  await c.esquecerPastas()
+  await c.alternar()
+  mundo.tela = CONFIA; await c.conferir()
+  assert.deepEqual(log.teclas, [])
+  assert.deepEqual(log.mostrados, ['term2'])
+})
