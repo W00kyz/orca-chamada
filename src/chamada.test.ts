@@ -18,7 +18,7 @@ const CONFIA = pergunta(false)
 
 function montar(extra: Partial<Ambiente> = {}) {
   const log = { abertos: [] as string[], fechados: [] as string[], mostrados: [] as string[], avisos: [] as string[], teclas: [] as string[], botoes: [] as Botao[] }
-  const mundo = { tela: [] as string[] | null, agora: 0, guardado: new Map<string, unknown>(), n: 0, gravadas: [] as string[] }
+  const mundo = { tela: [] as string[] | null, agora: 0, guardado: new Map<string, unknown>(), n: 0, gravadas: [] as string[], microfone: false as boolean | null, claude: true as boolean | null }
   const ambiente: Ambiente = {
     foco: async () => ({ id: 'w1' }),
     conversaExiste: async (id) => mundo.gravadas.includes(id),
@@ -26,7 +26,14 @@ function montar(extra: Partial<Ambiente> = {}) {
     fechar: async (t) => { log.fechados.push(t) },
     mostrarTerminal: async (t) => { log.mostrados.push(t) },
     lerTela: async () => mundo.tela,
-    teclar: async (_t, tecla) => { log.teclas.push(tecla) },
+    teclar: async (_t, tecla) => {
+      log.teclas.push(tecla)
+      // o Claude Code tira a linha da chamada quando ela é desligada
+      if (tecla === 'desligar' && mundo.tela) { mundo.tela = ['❯']; if (mundo.microfone) mundo.microfone = false }
+    },
+    microfoneAberto: async () => mundo.microfone,
+    claudeVivo: async () => mundo.claude,
+    esperar: async () => {},
     pedirVoz: async () => {},
     mostrarBotao: async (b) => { log.botoes.push(b) },
     avisar: async (titulo) => { log.avisos.push(titulo) },
@@ -52,7 +59,8 @@ test('liga, acompanha o estado e desliga', async () => {
   mundo.tela = FALANDO; await c.conferir()
   assert.equal(botao(), '🔊 Falando')
   await c.alternar()
-  assert.deepEqual(log.fechados, ['term1'])
+  assert.deepEqual(log.teclas, ['desligar'])
+  assert.deepEqual(log.fechados, [])
   assert.equal(c.ativa, false)
   assert.equal(botao(), '📞 Ligar')
 })
@@ -65,16 +73,16 @@ test('clique duplo não abre duas chamadas', async () => {
 })
 
 test('clicar com outro espaço em foco desliga a chamada ativa', async () => {
-  const { c, log, ambiente } = montar()
-  await c.alternar()
+  const { c, log, mundo, ambiente } = montar()
+  await c.alternar(); mundo.tela = OUVINDO; await c.conferir()
   ambiente.foco = async () => ({ id: 'w2' })
   await c.alternar()
-  assert.deepEqual(log.fechados, ['term1'])
+  assert.deepEqual(log.teclas, ['desligar'])
   assert.equal(log.abertos.length, 1)
 })
 
-test('se não conseguir fechar, não finge que desligou', async () => {
-  const { c, log, mundo, botao } = montar({ fechar: async () => { throw new Error('recusado') } })
+test('se a ligação não cair, não finge que desligou', async () => {
+  const { c, log, mundo, botao } = montar({ teclar: async () => {} })
   await c.alternar()
   mundo.tela = OUVINDO; await c.conferir()
   await c.alternar()
@@ -82,15 +90,90 @@ test('se não conseguir fechar, não finge que desligou', async () => {
   assert.equal(botao(), '🎙️ Ouvindo')
   assert.deepEqual(log.avisos, ['Não consegui desligar a chamada'])
   assert.deepEqual(log.mostrados, ['term1'])
+  assert.deepEqual(log.fechados, [])
 })
 
-test('fechar uma aba que já sumiu conta como desligada', async () => {
-  const { c, log, mundo } = montar({ fechar: async () => { throw new Error('não existe') } })
+test('com o microfone ainda aberto, a tela limpa não basta', async () => {
+  const { c, log, mundo } = montar({ microfoneAberto: async () => true })
+  await c.alternar()
+  mundo.tela = OUVINDO; await c.conferir()
+  await c.alternar()
+  assert.equal(c.ativa, true)
+  assert.deepEqual(log.avisos, ['Não consegui desligar a chamada'])
+})
+
+test('desistir enquanto liga fecha a aba recém-aberta, para o microfone não abrir depois', async () => {
+  const { c, log } = montar()
+  await c.alternar()
+  await c.alternar()
+  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(c.ativa, false)
+})
+
+test('desistir enquanto religa não fecha a aba com trabalho nem finge que desligou', async () => {
+  const { c, log, mundo } = montar()
+  await c.alternar(); mundo.tela = OUVINDO; await c.conferir(); await c.alternar()
+  await c.alternar(); await c.alternar()
+  assert.deepEqual(log.fechados, [])
+  assert.equal(c.ativa, true)
+  assert.deepEqual(log.avisos, ['Não consegui desligar a chamada'])
+})
+
+test('com uma pergunta cobrindo a tela, só o microfone fechado prova que desligou', async () => {
+  for (const [microfone, ativa] of [[null, true], [false, false]] as const) {
+    const { c, mundo } = montar()
+    await c.alternar(); mundo.tela = OUVINDO; await c.conferir()
+    mundo.tela = ['Do you want to proceed?']; mundo.microfone = microfone
+    await c.alternar()
+    assert.equal(c.ativa, ativa)
+  }
+})
+
+test('desligar com a aba já fechada conta como desligada', async () => {
+  const { c, log, mundo } = montar()
   await c.alternar()
   mundo.tela = null
   await c.alternar()
   assert.equal(c.ativa, false)
   assert.deepEqual(log.avisos, [])
+})
+
+test('a próxima ligação volta para a aba onde o Claude continua trabalhando', async () => {
+  const { c, log, mundo, botao } = montar()
+  await c.alternar(); mundo.tela = OUVINDO; await c.conferir(); await c.alternar()
+  await c.alternar()
+  assert.equal(log.abertos.length, 1)
+  assert.deepEqual(log.teclas, ['desligar', 'ligar', 'enter'])
+  assert.equal(botao(), '📞 Ligando…')
+  assert.deepEqual(log.fechados, [])
+})
+
+test('se o Claude saiu, fecha a aba vazia e abre outra', async () => {
+  const { c, log, mundo } = montar()
+  await c.alternar(); mundo.tela = OUVINDO; await c.conferir(); await c.alternar()
+  mundo.claude = false
+  await c.alternar()
+  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(log.abertos.length, 2)
+})
+
+test('conversa nova não mexe na aba da anterior', async () => {
+  const { c, log, mundo } = montar()
+  await c.alternar(); mundo.tela = OUVINDO; await c.conferir(); await c.alternar()
+  await c.novaConversa(); await c.alternar()
+  assert.equal(log.abertos.length, 2)
+  assert.deepEqual(log.fechados, [])
+})
+
+test('ligação que cai sozinha volta para Ligar, sem fechar nem tomar a tela', async () => {
+  const { c, log, mundo, botao } = montar()
+  mundo.microfone = true
+  await c.alternar(); mundo.tela = OUVINDO; await c.conferir()
+  mundo.tela = ['Call ended after a long silence.', '❯']; mundo.microfone = false
+  for (let i = 0; i < 3; i++) await c.conferir()
+  assert.equal(c.ativa, false)
+  assert.equal(botao(), '📞 Ligar')
+  assert.deepEqual([log.avisos, log.mostrados, log.fechados], [['A chamada terminou'], [], []])
 })
 
 test('aba fechada pela pessoa encerra a chamada', async () => {
@@ -104,6 +187,7 @@ test('aba fechada pela pessoa encerra a chamada', async () => {
 
 test('sem a linha da chamada, o botão avisa mas nunca diz que desligou', async () => {
   const { c, log, mundo, botao } = montar()
+  mundo.microfone = null
   await c.alternar()
   mundo.tela = OUVINDO; await c.conferir()
   mundo.tela = ['❯']; await c.conferir(); await c.conferir()
@@ -118,8 +202,12 @@ test('sem a linha da chamada, o botão avisa mas nunca diz que desligou', async 
   mundo.tela = ['❯']; for (let i = 0; i < 3; i++) await c.conferir()
   assert.equal(log.avisos.length, 2)
   await c.alternar()
-  assert.deepEqual(log.fechados, ['term1'])
+  assert.equal(c.ativa, true)
+  mundo.microfone = false
+  await c.alternar()
+  assert.equal(c.ativa, false)
   assert.equal(botao(), '📞 Ligar')
+  assert.deepEqual(log.fechados, [])
 })
 
 test('pergunta de confiança mostra o terminal uma vez e espera sem prazo', async () => {
@@ -150,12 +238,13 @@ test('se a chamada demorar, mostra o terminal e segue no controle', async () => 
 })
 
 test('sem conseguir ler a tela, a chamada continua desligável', async () => {
-  const { c, log, botao } = montar({ lerTela: async () => { throw new Error('sem orca') } })
+  const { c, log, mundo, botao } = montar({ lerTela: async () => { throw new Error('sem orca') } })
   await c.alternar()
   await c.conferir()
   assert.equal(botao(), '📞 Em chamada')
+  mundo.microfone = false
   await c.alternar()
-  assert.deepEqual(log.fechados, ['term1'])
+  assert.deepEqual(log.teclas, ['desligar'])
   assert.equal(c.ativa, false)
 })
 
@@ -178,7 +267,7 @@ test('toda ligação continua a mesma conversa, em qualquer espaço de trabalho'
   const { c, mundo, ambiente, log } = montar()
   await c.alternar(); await c.alternar()
   assert.ok(log.abertos[0]?.includes(`--session-id ${ID1} `))
-  mundo.gravadas.push(ID1)
+  mundo.gravadas.push(ID1); mundo.tela = null
   ambiente.foco = async () => ({ id: 'w2' })
   await c.alternar()
   assert.ok(log.abertos[1]?.includes(`--resume ${ID1} `))
@@ -218,7 +307,8 @@ test('depois de o plugin reiniciar, a chamada continua sob controle', async () =
   assert.equal(depois.ativa, true)
   assert.equal(antes.botao(), '🎙️ Ouvindo')
   await depois.alternar()
-  assert.deepEqual(antes.log.fechados, ['term1'])
+  assert.deepEqual(antes.log.teclas, ['desligar'])
+  assert.equal(depois.ativa, false)
   const limpo = new Chamada(antes.ambiente)
   await limpo.retomar()
   assert.equal(limpo.ativa, false)
@@ -230,7 +320,8 @@ async function comPastaConfiada() {
   await m.c.alternar()
   m.mundo.tela = CONFIA; await m.c.conferir()
   m.mundo.tela = OUVINDO; await m.c.conferir()
-  await m.c.alternar()
+  // a pessoa fecha a aba, então a próxima ligação abre outra
+  m.mundo.tela = null; await m.c.conferir()
   m.log.mostrados.length = 0
   return m
 }

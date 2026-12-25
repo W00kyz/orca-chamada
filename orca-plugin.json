@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "chamada",
   "name": "Chamada",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Talk to Claude out loud: a status bar button that calls one global Claude conversation, the same in every workspace, with Claude Code's own /voice call. Interface in Brazilian Portuguese.",
   "license": "MIT",
   "repository": "https://github.com/W00kyz/orca-chamada",

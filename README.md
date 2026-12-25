@@ -20,6 +20,7 @@ Testado só no Linux. No macOS e no Windows pode não funcionar.
 - O botão mostra o estado: `📞 Ligando…`, `🎙️ Ouvindo`, `🔊 Falando`, `🔇 No mudo`.
 - **⚠️ Confirme no terminal:** o Claude perguntou se você confia na pasta. Responda na aba da chamada. Na pasta pessoal o Claude pergunta sempre; depois do seu primeiro "sim", o plugin o repete por você. Para desfazer, use **Chamada: esquecer as pastas confiáveis** na paleta de comandos.
 - **⚠️ Veja a aba da chamada:** a ligação caiu ou há uma pergunta na tela. O microfone pode estar aberto; clicar no botão desliga.
+- **Desligar não interrompe o trabalho.** Só a ligação acaba: o Claude continua na aba, e a próxima ligação volta para ela. Fechar a aba é que encerra tudo.
 - Mudo: `ctrl+x m` na aba da chamada.
 - Para começar do zero, use **Chamada: começar uma conversa nova** na paleta de comandos.
 

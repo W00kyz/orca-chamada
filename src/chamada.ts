@@ -3,6 +3,8 @@ import { lerPergunta, lerTela, type EstadoDaTela } from './tela'
 
 export type Botao = { text: string; tone: 'neutral' | 'accent' | 'success' | 'warning'; tooltip: string }
 
+export type Tecla = 'baixo' | 'enter' | 'ligar' | 'desligar'
+
 /** Tudo o que a chamada usa de fora, para os testes trocarem. */
 export type Ambiente = {
   foco: () => Promise<{ id: string } | null>
@@ -12,7 +14,12 @@ export type Ambiente = {
   mostrarTerminal: (terminalId: string) => Promise<void>
   /** As linhas da tela; null quando o terminal não existe mais. Lança se não der para saber. */
   lerTela: (terminalId: string) => Promise<string[] | null>
-  teclar: (terminalId: string, tecla: 'baixo' | 'enter') => Promise<void>
+  teclar: (terminalId: string, tecla: Tecla) => Promise<void>
+  /** Se o processo da chamada está gravando; null quando não dá para saber. */
+  microfoneAberto: (conversa: string) => Promise<boolean | null>
+  /** Se o Claude desta conversa ainda roda; null quando não dá para saber. */
+  claudeVivo: (conversa: string) => Promise<boolean | null>
+  esperar: (ms: number) => Promise<void>
   /** Pede a voz preferida na chamada desta conversa; chama `aoComecar` só se houver o que pedir. */
   pedirVoz: (conversa: string, aoComecar: () => Promise<void>) => Promise<void>
   mostrarBotao: (botao: Botao) => Promise<void>
@@ -30,6 +37,8 @@ type Ativa = {
   /** Início da espera pela chamada; recomeça depois de uma pergunta à pessoa. */
   desde: number
   conectou: boolean
+  /** A aba nasceu com esta ligação: até conectar, não há trabalho nela. */
+  recemAberta: boolean
   /** Leituras seguidas sem a linha da chamada. */
   faltas: number
   /** Já mostrou o terminal pelo problema atual. */
@@ -47,6 +56,8 @@ const TITULO_DA_ABA = '📞 Chamada'
 const PRAZO_PARA_ABRIR_MS = 30_000
 // Uma leitura pode pegar a tela no meio de um redesenho.
 const FALTAS_PARA_AVISAR = 3
+const LEITURAS_AO_DESLIGAR = 12
+const ENTRE_LEITURAS_MS = 250
 const PASTAS_LEMBRADAS = 50
 // Bastam duas; a folga cobre uma leitura atrasada da tela.
 const TECLAS_MAXIMAS = 6
@@ -64,7 +75,7 @@ const PEDINDO_VOZ: Botao = { text: '⏳ Pedindo a voz…', tone: 'accent', toolt
 const SEM_LINHA: Botao = {
   text: '⚠️ Veja a aba da chamada',
   tone: 'warning',
-  tooltip: 'A chamada pode ter terminado ou esperar uma resposta sua. Clique para fechar a aba e desligar.'
+  tooltip: 'A chamada pode ter terminado ou esperar uma resposta sua. Clique para desligar.'
 }
 
 export class Chamada {
@@ -97,7 +108,8 @@ export class Chamada {
     if (typeof terminalId !== 'string') {
       return
     }
-    this.atual = this.nova(terminalId)
+    const conversa = await this.amb.ler('chamadaConversa')
+    this.atual = this.nova(terminalId, ehId(conversa) ? conversa : null)
     await this.conferir()
   }
 
@@ -132,9 +144,10 @@ export class Chamada {
     await this.amb.mostrarBotao(BOTOES.conectando)
     try {
       const conversa = await this.conversa()
-      const existe = await this.amb.conversaExiste(conversa)
-      const terminalId = await this.amb.abrir(foco.id, TITULO_DA_ABA, comandoDaChamada({ conversa, existe, linux: this.amb.linux }))
-      this.atual = this.nova(terminalId, conversa)
+      const antiga = await this.religar(conversa)
+      const terminalId = antiga ?? (await this.abrir(foco.id, conversa))
+      this.atual = this.nova(terminalId, conversa, antiga === null)
+      await this.amb.guardar('chamadaConversa', conversa)
       await this.amb.guardar('chamada', terminalId)
     } catch (erro) {
       this.amb.registrar(`não abri a chamada: ${String(erro)}`)
@@ -145,20 +158,76 @@ export class Chamada {
     }
   }
 
+  private async abrir(espacoId: string, conversa: string): Promise<string> {
+    const existe = await this.amb.conversaExiste(conversa)
+    const terminalId = await this.amb.abrir(espacoId, TITULO_DA_ABA, comandoDaChamada({ conversa, existe, linux: this.amb.linux }))
+    await this.amb.guardar('aba', [terminalId, conversa])
+    return terminalId
+  }
+
+  /** Volta à aba em que o Claude desta conversa continua aberto, talvez trabalhando. */
+  private async religar(conversa: string): Promise<string | null> {
+    const aba = await this.amb.ler('aba')
+    if (!Array.isArray(aba) || typeof aba[0] !== 'string' || aba[1] !== conversa) {
+      return null
+    }
+    const terminalId = aba[0]
+    if ((await this.amb.lerTela(terminalId)) === null) {
+      return null
+    }
+    if ((await this.amb.claudeVivo(conversa)) === false) {
+      await this.amb.fechar(terminalId).catch(() => undefined)
+      return null
+    }
+    await this.amb.teclar(terminalId, 'ligar')
+    await this.amb.teclar(terminalId, 'enter')
+    return terminalId
+  }
+
+  /** Encerra só a ligação. O terminal fica, porque o Claude pode estar no meio de um trabalho. */
   private async desligar(ativa: Ativa): Promise<void> {
-    try {
+    if (await this.desligou(ativa).catch((erro: unknown) => (this.amb.registrar(`não desliguei a chamada: ${String(erro)}`), false))) {
+      await this.encerrar()
+      return
+    }
+    await this.amb.avisar('Não consegui desligar a chamada', `Na aba "${TITULO_DA_ABA}", aperte ctrl+x e depois h. O microfone pode estar aberto.`)
+    await this.amb.mostrarTerminal(ativa.terminalId).catch(() => undefined)
+  }
+
+  private async desligou(ativa: Ativa): Promise<boolean> {
+    // undefined: não deu para ler a tela, e aí só o microfone responde
+    const ler = () => this.amb.lerTela(ativa.terminalId).catch(() => undefined)
+    const antes = await ler()
+    if (antes === null) {
+      return true
+    }
+    const via = antes !== undefined && lerTela(antes) !== 'sem-chamada'
+    // Sem ligação ainda, ctrl+x h não faz nada e o microfone abriria logo depois.
+    if (antes && !via && !ativa.conectou && ativa.recemAberta) {
       await this.amb.fechar(ativa.terminalId)
-    } catch (erro) {
-      // Só está desligada se o terminal sumiu: senão o microfone segue aberto.
-      const sumiu = await this.amb.lerTela(ativa.terminalId).then((linhas) => linhas === null, () => false)
-      if (!sumiu) {
-        this.amb.registrar(`não fechei a chamada: ${String(erro)}`)
-        await this.amb.avisar('Não consegui desligar a chamada', `Feche a aba "${TITULO_DA_ABA}" para desligar o microfone.`)
-        await this.amb.mostrarTerminal(ativa.terminalId).catch(() => undefined)
-        return
+      return true
+    }
+    await this.amb.teclar(ativa.terminalId, 'desligar')
+    for (let i = 0; i < LEITURAS_AO_DESLIGAR; i++) {
+      await this.amb.esperar(ENTRE_LEITURAS_MS)
+      const linhas = await ler()
+      if (linhas === null) {
+        return true
+      }
+      if (linhas && lerTela(linhas) !== 'sem-chamada') {
+        continue
+      }
+      // Uma pergunta também esconde a linha: sem tê-la visto antes, só o microfone fechado prova.
+      const microfone = await this.microfone(ativa)
+      if ((microfone === false && (via || ativa.conectou || (!antes && i === LEITURAS_AO_DESLIGAR - 1))) || (microfone === null && via && linhas)) {
+        return true
       }
     }
-    await this.encerrar()
+    return false
+  }
+
+  private async microfone(ativa: Ativa): Promise<boolean | null> {
+    return ativa.conversa ? this.amb.microfoneAberto(ativa.conversa).catch(() => null) : null
   }
 
   private async aplicar(ativa: Ativa, linhas: string[]): Promise<void> {
@@ -241,13 +310,18 @@ export class Chamada {
   }
 
   // A linha some quando a chamada acaba, mas também quando uma pergunta cobre a tela. Como o
-  // microfone pode estar aberto, a chamada só é dada por encerrada quando o terminal some.
+  // microfone pode estar aberto, ela só é dada por encerrada com o microfone fechado ou o terminal extinto.
   private async semLinha(ativa: Ativa): Promise<void> {
     ativa.faltas += 1
     const normal = ativa.conectou
       ? ativa.faltas < FALTAS_PARA_AVISAR
       : this.amb.agora() - ativa.desde <= PRAZO_PARA_ABRIR_MS
     if (normal) {
+      return
+    }
+    if (ativa.conectou && (await this.microfone(ativa)) === false) {
+      await this.encerrar()
+      await this.amb.avisar('A chamada terminou', 'O Claude continua aberto na aba. Clique em Ligar para voltar à mesma conversa.')
       return
     }
     await this.amb.mostrarBotao(SEM_LINHA)
@@ -264,11 +338,12 @@ export class Chamada {
     }
   }
 
-  private nova(terminalId: string, conversa: string | null = null): Ativa {
+  private nova(terminalId: string, conversa: string | null = null, recemAberta = false): Ativa {
     return {
       terminalId,
       desde: this.amb.agora(),
       conectou: false,
+      recemAberta,
       faltas: 0,
       chamouAtencao: false,
       pastaPerguntada: null,

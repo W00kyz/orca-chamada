@@ -48,7 +48,8 @@ export async function lerTelaDoTerminal(terminalId: string): Promise<string[] | 
   return linhasDaResposta(await rodar(['read', '--terminal', terminalId, '--screen']))
 }
 
-const TECLAS = { baixo: '\x1b[B', enter: '\r' }
+// ctrl+x h desliga a chamada do Claude Code sem interromper o que ele faz.
+const TECLAS = { baixo: '\x1b[B', enter: '\r', ligar: '/voice call', desligar: '\x18h' }
 
 /** Pela CLI porque a API só digita no espaço de trabalho em foco, e a pessoa pode ter mudado. */
 export async function teclarNoTerminal(terminalId: string, tecla: keyof typeof TECLAS): Promise<void> {

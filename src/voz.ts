@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 const LIMITE_MS = 20_000
 const TENTATIVAS = 40
@@ -51,6 +51,33 @@ export function descendeDe(pid: number, texto: string, ler: (arquivo: string) =>
   return false
 }
 
+const daConversa = (conversa: string) => (pid: number) => descendeDe(pid, conversa, (caminho) => readFileSync(caminho, 'utf8'))
+
+/** Se a chamada desta conversa está gravando, pelo PipeWire; null se não der para perguntar. */
+export async function microfoneAberto(conversa: string): Promise<boolean | null> {
+  try {
+    return entradasDaChamada(JSON.parse(await rodar('pw-dump', [])) as unknown[], daConversa(conversa)).length > 0
+  } catch {
+    return null
+  }
+}
+
+/** Se o Claude desta conversa ainda roda; null fora do Linux. */
+export async function claudeVivo(conversa: string): Promise<boolean | null> {
+  try {
+    return readdirSync('/proc').some((pid) => {
+      try {
+        const comando = /^\d+$/.test(pid) ? readFileSync(`/proc/${pid}/cmdline`, 'utf8') : ''
+        return /^[^\0]*claude[^\0]*\0/.test(comando) && comando.includes(conversa)
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return null
+  }
+}
+
 /** Toca o arquivo só para a chamada: não sai na caixa de som nem mexe no microfone. */
 export async function tocarNaChamada(arquivo: string, copia: string): Promise<void> {
   const nome = `chamada-voz-${copia}`
@@ -63,9 +90,7 @@ export async function tocarNaChamada(arquivo: string, copia: string): Promise<vo
   fim.catch(() => undefined)
   const prazo = setTimeout(() => tocador.kill(), LIMITE_MS)
   try {
-    const entradas = entradasDaChamada(JSON.parse(await rodar('pw-dump', [])) as unknown[], (pid) =>
-      descendeDe(pid, copia, (caminho) => readFileSync(caminho, 'utf8'))
-    )
+    const entradas = entradasDaChamada(JSON.parse(await rodar('pw-dump', [])) as unknown[], daConversa(copia))
     if (entradas.length === 0) {
       throw new Error('não achei o áudio da chamada')
     }

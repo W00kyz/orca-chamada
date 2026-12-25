@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { Chamada } from './chamada'
 import { conversaExiste } from './conversa'
-import { tocarNaChamada } from './voz'
+import { claudeVivo, microfoneAberto, tocarNaChamada } from './voz'
 import { lerTelaDoTerminal, teclarNoTerminal } from './orca-cli'
 
 const INTERVALO_MS = 1_000
@@ -23,6 +23,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     mostrarTerminal: async (terminalId) => void (await host.call('terminal.focus', { terminalId })),
     lerTela: lerTelaDoTerminal,
     teclar: teclarNoTerminal,
+    microfoneAberto,
+    claudeVivo,
+    esperar: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     pedirVoz: async (conversa, aoComecar) => {
       const arquivo = await orca.settings.get('pedidoDeVoz')
       if (typeof arquivo === 'string' && arquivo.trim()) {
